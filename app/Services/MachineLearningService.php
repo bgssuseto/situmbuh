@@ -43,14 +43,17 @@ class MachineLearningService
         $recommendation = '';
 
         try {
-            $response = Http::timeout(3)->post("{$this->pythonMlUrl}/predict", $payload);
+            $lrResponse = Http::timeout(3)->post("{$this->pythonMlUrl}/predict/linear-regression", $payload);
+            $xgbResponse = Http::timeout(3)->post("{$this->pythonMlUrl}/predict/xgboost", $payload);
 
-            if ($response->successful() && $response->json('success')) {
-                $data = $response->json();
-                $predictedHeight = $data['predicted_height'] ?? null;
-                $probability = $data['predicted_probability'] ?? null;
-                $riskLevel = $data['risk_level'] ?? 'rendah';
-                $recommendation = $data['recommendation'] ?? '';
+            if ($lrResponse->successful() && $xgbResponse->successful() && $lrResponse->json('success') && $xgbResponse->json('success')) {
+                $lrData = $lrResponse->json();
+                $xgbData = $xgbResponse->json();
+                
+                $predictedHeight = $lrData['predicted_height'] ?? null;
+                $probability = $xgbData['predicted_probability'] ?? null;
+                $riskLevel = $xgbData['risk_level'] ?? 'rendah';
+                $recommendation = $xgbData['recommendation'] ?? '';
             } else {
                 throw new \Exception("Python ML response error or unavailable");
             }
@@ -95,5 +98,68 @@ class MachineLearningService
             'recommendation' => $recommendation,
             'input_snapshot' => $payload,
         ]);
+    }
+
+    public function healthCheck()
+    {
+        try {
+            $start = microtime(true);
+            $response = Http::timeout(2)->get("{$this->pythonMlUrl}/health");
+            $duration = round((microtime(true) - $start) * 1000);
+
+            if ($response->successful()) {
+                return array_merge($response->json(), [
+                    'status' => 'running',
+                    'response_time_ms' => $duration
+                ]);
+            }
+        } catch (\Exception $e) {
+            // fallback
+        }
+        return ['status' => 'offline'];
+    }
+
+    public function triggerRetraining()
+    {
+        try {
+            // Build dataset from StuntingPrediction where risk_level is set and we can get measurement
+            // But wait, the python ML expects:
+            // 'age_month', 'weight_kg', 'height_cm', 'birth_weight_gram', 'birth_length_cm',
+            // 'gestational_age_weeks', 'mother_age', 'anc_visits', 'lila_cm', 'risk_class', 'actual_height_cm'
+            
+            $predictions = StuntingPrediction::with(['measurement', 'child.pregnancy', 'child.mother', 'child.birthRecord'])->get();
+            $records = [];
+            
+            foreach ($predictions as $p) {
+                if (!$p->measurement || !$p->child) continue;
+                
+                $risk_map = ['rendah' => 0, 'sedang' => 1, 'tinggi' => 2];
+                $risk_class = $risk_map[$p->risk_level] ?? 0;
+                
+                $records[] = [
+                    'age_month' => $p->measurement->age_month,
+                    'weight_kg' => (float) $p->measurement->weight_kg,
+                    'height_cm' => (float) $p->measurement->height_cm,
+                    'birth_weight_gram' => (float) ($p->child->birthRecord->birth_weight_gram ?? 3000),
+                    'birth_length_cm' => (float) ($p->child->birthRecord->birth_length_cm ?? 49),
+                    'gestational_age_weeks' => (int) ($p->child->pregnancy->gestational_age_weeks ?? 38),
+                    'mother_age' => (int) ($p->child->mother->age_at_registration ?? 28),
+                    'anc_visits' => (int) ($p->child->pregnancy->anc_visits ?? 4),
+                    'lila_cm' => (float) ($p->child->pregnancy->lila_cm ?? 24.0),
+                    'risk_class' => $risk_class,
+                    'actual_height_cm' => (float) $p->measurement->height_cm, // using current height as label for simplicity
+                ];
+            }
+            
+            if (count($records) >= 10) {
+                // Send to python asynchronously (or 10s timeout)
+                Http::timeout(10)->post("{$this->pythonMlUrl}/retrain", [
+                    'records' => $records
+                ]);
+            }
+            
+        } catch (\Exception $e) {
+            Log::error("Retraining failed: " . $e->getMessage());
+        }
     }
 }

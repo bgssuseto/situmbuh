@@ -19,7 +19,7 @@ Teknologi yang direncanakan:
 
 - Laravel
 - Laravel Breeze
-- React JS
+- Tailwind Css
 - AJAX
 - Python Machine Learning
 - Linear Regression
@@ -1711,3 +1711,24 @@ Dengan struktur ini:
 10. Struktur siap dikembangkan menjadi aplikasi Laravel production.
 11. Data dari Excel dapat diimpor melalui proses ETL tanpa mengubah desain database.
 12. Database sudah memenuhi konsep normalisasi hingga **3NF**.
+13. **Model algoritma prediksi dipisahkan** menjadi *service independen* berbasis Python agar komputasi tidak membebani aplikasi utama.
+14. **Status service Python** selalu bisa dipantau secara real-time dari Dashboard Admin.
+
+---
+
+# 25. Arsitektur Machine Learning (Microservice)
+
+Sesuai dengan kebutuhan pemisahan proses (*separation of concerns*), sistem prediksi stunting diimplementasikan secara terpisah dari core aplikasi Laravel:
+
+1. **Service Terpisah (Python Flask):**
+   - Berjalan secara independen (contoh: pada port `5050`).
+   - Menjalankan algoritma **Linear Regression** dan **XGBoost** secara mandiri.
+   - Menyediakan endpoint API (contoh: `/predict`) yang menerima HTTP POST request berisi parameter pengukuran anak.
+   - Mengembalikan respons berupa hasil prediksi (tinggi badan, probabilitas, level risiko) dan teks rekomendasi gizi/tindak lanjut.
+2. **Koneksi Laravel ke ML Service:**
+   - Laravel hanya bertindak sebagai *API Consumer* (melalui `MachineLearningService.php`).
+   - Hasil prediksi dari Python tetap dicatat ke tabel `stunting_predictions` di database MySQL/MariaDB oleh Laravel.
+3. **Monitoring Status ML di Dashboard:**
+   - Admin dapat secara transparan melihat status koneksi dari sistem ke Python service.
+   - Dashboard Admin memanggil endpoint `/health` dari Python service untuk memastikan status *Running/Online* dan menampilkan *response time*.
+   - Jika service terputus, sistem memberikan indikator *Offline* beserta opsi untuk me-*restart* *service* secara manual/langsung dari aplikasi.

@@ -23,9 +23,9 @@ class DatabaseSeeder extends Seeder
     public function run(): void
     {
         // 1. Roles
-        $adminRole = Role::create(['name' => 'admin', 'description' => 'Administrator Sistem']);
-        $kaderRole = Role::create(['name' => 'kader', 'description' => 'Kader Posyandu/Puskesmas']);
-        $ibuRole   = Role::create(['name' => 'ibu',   'description' => 'Ibu/Orang Tua Anak']);
+        $adminRole = Role::firstOrCreate(['name' => 'admin'], ['description' => 'Administrator Sistem']);
+        $kaderRole = Role::firstOrCreate(['name' => 'kader'], ['description' => 'Kader Posyandu/Puskesmas']);
+        $ibuRole   = Role::firstOrCreate(['name' => 'ibu'],   ['description' => 'Ibu/Orang Tua Anak']);
 
         // 2. Puskesmas
         $puskesmasList = [
@@ -73,55 +73,88 @@ class DatabaseSeeder extends Seeder
 
         $createdPuskesmas = [];
         foreach ($puskesmasList as $pkm) {
-            $createdPuskesmas[$pkm['code']] = Puskesmas::create($pkm);
+            $createdPuskesmas[$pkm['code']] = Puskesmas::updateOrCreate(['code' => $pkm['code']], $pkm);
         }
 
         // 3. Educations & Occupations
         $educations = ['SD', 'SMP', 'SMA', 'SMK', 'D3', 'S1', 'S2', 'Tidak Sekolah'];
         $eduMap = [];
         foreach ($educations as $edu) {
-            $eduMap[$edu] = MotherEducation::create(['name' => $edu]);
+            $eduMap[$edu] = MotherEducation::firstOrCreate(['name' => $edu]);
         }
 
         $occupations = ['IRT', 'Karyawan', 'Swasta', 'Buruh', 'Djarum', 'Karyawan Swasta'];
         $occMap = [];
         foreach ($occupations as $occ) {
-            $occMap[$occ] = Occupation::create(['name' => $occ]);
+            $occMap[$occ] = Occupation::firstOrCreate(['name' => $occ]);
         }
 
         // 4. Users
-        $adminUser = User::create([
-            'role_id' => $adminRole->id,
-            'puskesmas_id' => null,
-            'name' => 'Dr. Administrator Utama',
-            'email' => 'admin@situmbuh.go.id',
-            'password' => Hash::make('password'),
-            'phone' => '081234567890',
-            'is_active' => true,
-        ]);
+        $adminUser = User::updateOrCreate(
+            ['email' => 'admin@situmbuh.go.id'],
+            [
+                'role_id' => $adminRole->id,
+                'puskesmas_id' => null,
+                'name' => 'Dr. Administrator Utama',
+                'password' => Hash::make('password'),
+                'phone' => '081234567890',
+                'is_active' => true,
+            ]
+        );
 
         $kaderUsers = [];
         foreach ($createdPuskesmas as $code => $pkmObj) {
-            $kaderUsers[$code] = User::create([
-                'role_id' => $kaderRole->id,
-                'puskesmas_id' => $pkmObj->id,
-                'name' => "Kader {$pkmObj->name}",
-                'email' => "kader." . strtolower(str_replace(' ', '', $pkmObj->village)) . "@situmbuh.go.id",
-                'password' => Hash::make('password'),
-                'phone' => '08571234' . rand(1000, 9999),
-                'is_active' => true,
-            ]);
+            $email = "kader." . strtolower(str_replace(' ', '', $pkmObj->village)) . "@situmbuh.go.id";
+            $kaderUsers[$code] = User::updateOrCreate(
+                ['email' => $email],
+                [
+                    'role_id' => $kaderRole->id,
+                    'puskesmas_id' => $pkmObj->id,
+                    'name' => "Kader {$pkmObj->name}",
+                    'password' => Hash::make('password'),
+                    'phone' => '08571234' . rand(1000, 9999),
+                    'is_active' => true,
+                ]
+            );
         }
 
-        $ibuUser = User::create([
-            'role_id' => $ibuRole->id,
-            'puskesmas_id' => $createdPuskesmas['PKM-001']->id,
-            'name' => 'Siti Aminah',
-            'email' => 'ibu.anisa@situmbuh.go.id',
-            'password' => Hash::make('password'),
-            'phone' => '081987654321',
-            'is_active' => true,
-        ]);
+        // Dedicated Preset Kader User for Quick Login
+        User::updateOrCreate(
+            ['email' => 'kader@situmbuh.go.id'],
+            [
+                'role_id' => $kaderRole->id,
+                'puskesmas_id' => $createdPuskesmas['PKM-001']->id,
+                'name' => 'Kader Posyandu Sidorekso',
+                'password' => Hash::make('password'),
+                'phone' => '085712349999',
+                'is_active' => true,
+            ]
+        );
+
+        $ibuUser = User::updateOrCreate(
+            ['email' => 'ibu@situmbuh.go.id'],
+            [
+                'role_id' => $ibuRole->id,
+                'puskesmas_id' => $createdPuskesmas['PKM-001']->id,
+                'name' => 'Siti Aminah',
+                'password' => Hash::make('password'),
+                'phone' => '081987654321',
+                'is_active' => true,
+            ]
+        );
+
+        // Also add alias email for ibu.anisa
+        User::updateOrCreate(
+            ['email' => 'ibu.anisa@situmbuh.go.id'],
+            [
+                'role_id' => $ibuRole->id,
+                'puskesmas_id' => $createdPuskesmas['PKM-001']->id,
+                'name' => 'Siti Aminah (Anisa)',
+                'password' => Hash::make('password'),
+                'phone' => '081987654322',
+                'is_active' => true,
+            ]
+        );
 
         // 5. Prediction Model Metadata
         $activeModel = PredictionModel::create([
@@ -262,58 +295,65 @@ class DatabaseSeeder extends Seeder
             $kaderUser = $kaderUsers[$item['pkm']];
 
             // Create Mother
-            $mother = Mother::create([
-                'user_id' => $item['user_id'] ?? null,
-                'puskesmas_id' => $pkmObj->id,
-                'nik' => $item['nik_mother'],
-                'name' => $item['mother_name'],
-                'birth_date' => now()->subYears(rand(22, 35))->toDateString(),
-                'age_at_registration' => rand(22, 35),
-                'education_id' => $eduMap[$item['edu']]->id,
-                'occupation_id' => $occMap[$item['occ']]->id,
-            ]);
+            $mother = Mother::updateOrCreate(
+                ['nik' => $item['nik_mother']],
+                [
+                    'user_id' => $item['user_id'] ?? null,
+                    'puskesmas_id' => $pkmObj->id,
+                    'name' => $item['mother_name'],
+                    'birth_date' => now()->subYears(rand(22, 35))->toDateString(),
+                    'age_at_registration' => rand(22, 35),
+                    'education_id' => $eduMap[$item['edu']]->id,
+                    'occupation_id' => $occMap[$item['occ']]->id,
+                ]
+            );
 
             // Create Pregnancy
-            $pregnancy = Pregnancy::create([
-                'mother_id' => $mother->id,
-                'pregnancy_number' => 1,
-                'pregnancy_spacing_months' => 24,
-                'hb_first_trimester' => 11.5,
-                'hb_third_trimester' => 11.2,
-                'lila_cm' => $item['lila'],
-                'anc_visits' => $item['anc'],
-                'iron_tablet_consumption' => true,
-                'hypertension_status' => $item['risk_tendency'] === 'tinggi' ? 'Pre-eklampsia Ringan' : 'Normal',
-                'tfu_cm' => 28.0,
-                'gestational_age_weeks' => $item['birth_weight'] < 2500 ? 36 : 39,
-                'multiple_pregnancy' => false,
-                'infection_history' => 'Tidak ada',
-            ]);
+            $pregnancy = Pregnancy::updateOrCreate(
+                ['mother_id' => $mother->id, 'pregnancy_number' => 1],
+                [
+                    'pregnancy_spacing_months' => 24,
+                    'hb_first_trimester' => 11.5,
+                    'hb_third_trimester' => 11.2,
+                    'lila_cm' => $item['lila'],
+                    'anc_visits' => $item['anc'],
+                    'iron_tablet_consumption' => true,
+                    'hypertension_status' => $item['risk_tendency'] === 'tinggi' ? 'Pre-eklampsia Ringan' : 'Normal',
+                    'tfu_cm' => 28.0,
+                    'gestational_age_weeks' => $item['birth_weight'] < 2500 ? 36 : 39,
+                    'multiple_pregnancy' => false,
+                    'infection_history' => 'Tidak ada',
+                ]
+            );
 
             $isBblr = $item['birth_weight'] < 2500;
             $birthDate = now()->subMonths(18)->startOfMonth();
 
             // Create Child
-            $child = Child::create([
-                'mother_id' => $mother->id,
-                'pregnancy_id' => $pregnancy->id,
-                'nik' => '3319' . sprintf('%02d', $idx + 1) . '200124000' . ($idx + 1),
-                'name' => $item['child_name'],
-                'gender' => $item['gender'],
-                'birth_date' => $birthDate->toDateString(),
-                'birth_place' => 'Puskesmas ' . $pkmObj->village,
-                'bblr_status' => $isBblr,
-            ]);
+            $child = Child::updateOrCreate(
+                ['nik' => '3319' . sprintf('%02d', $idx + 1) . '200124000' . ($idx + 1)],
+                [
+                    'mother_id' => $mother->id,
+                    'pregnancy_id' => $pregnancy->id,
+                    'name' => $item['child_name'],
+                    'gender' => $item['gender'],
+                    'birth_date' => $birthDate->toDateString(),
+                    'birth_place' => 'Puskesmas ' . $pkmObj->village,
+                    'bblr_status' => $isBblr,
+                ]
+            );
 
             // Create Birth Record
-            $birthRecord = BirthRecord::create([
-                'child_id' => $child->id,
-                'birth_weight_gram' => $item['birth_weight'],
-                'birth_length_cm' => $item['birth_length'],
-                'birth_head_circumference_cm' => 33.5,
-                'gestational_age_weeks' => $pregnancy->gestational_age_weeks,
-                'birth_date' => $birthDate->toDateString(),
-            ]);
+            $birthRecord = BirthRecord::updateOrCreate(
+                ['child_id' => $child->id],
+                [
+                    'birth_weight_gram' => $item['birth_weight'],
+                    'birth_length_cm' => $item['birth_length'],
+                    'birth_head_circumference_cm' => 33.5,
+                    'gestational_age_weeks' => $pregnancy->gestational_age_weeks,
+                    'birth_date' => $birthDate->toDateString(),
+                ]
+            );
 
             // Generate 18 Months Time-series Growth Measurements & Predictions
             $currWeight = $item['birth_weight'] / 1000.0;
@@ -329,57 +369,60 @@ class DatabaseSeeder extends Seeder
 
                 $measurementDate = (clone $birthDate)->addMonths($month)->toDateString();
 
-                $measurement = GrowthMeasurement::create([
-                    'child_id' => $child->id,
-                    'recorded_by' => $kaderUser->id,
-                    'measurement_date' => $measurementDate,
-                    'age_month' => $month,
-                    'weight_kg' => round($currWeight, 2),
-                    'height_cm' => round($currHeight, 2),
-                    'head_circumference_cm' => round(34.0 + ($month * 0.4), 2),
-                    'bmi' => round($currWeight / (($currHeight / 100) ** 2), 2),
-                    'measurement_source' => 'Posyandu ' . $pkmObj->village,
-                    'notes' => "Pengukuran rutin bulan ke-{$month}",
-                ]);
+                $measurement = GrowthMeasurement::updateOrCreate(
+                    ['child_id' => $child->id, 'age_month' => $month],
+                    [
+                        'recorded_by' => $kaderUser->id,
+                        'measurement_date' => $measurementDate,
+                        'weight_kg' => round($currWeight, 2),
+                        'height_cm' => round($currHeight, 2),
+                        'head_circumference_cm' => round(34.0 + ($month * 0.4), 2),
+                        'bmi' => round($currWeight / (($currHeight / 100) ** 2), 2),
+                        'measurement_source' => 'Posyandu ' . $pkmObj->village,
+                        'notes' => "Pengukuran rutin bulan ke-{$month}",
+                    ]
+                );
 
                 // Generate Prediction record for month 6, 12, 18
                 if (in_array($month, [6, 12, 18])) {
                     $predictedHeight = round($currHeight + 1.45, 2);
                     $prob = $item['risk_tendency'] === 'tinggi' ? 0.8450 : ($item['risk_tendency'] === 'sedang' ? 0.6250 : 0.9120);
 
-                    StuntingPrediction::create([
-                        'child_id' => $child->id,
-                        'model_id' => $activeModel->id,
-                        'requested_by' => $kaderUser->id,
-                        'measurement_id' => $measurement->id,
-                        'prediction_date' => $measurementDate . ' 10:00:00',
-                        'predicted_height' => $predictedHeight,
-                        'predicted_probability' => $prob,
-                        'risk_level' => $item['risk_tendency'],
-                        'recommendation' => $item['risk_tendency'] === 'tinggi'
-                            ? 'Intervensi khusus gizi spesifik & rujukan faskes.'
-                            : ($item['risk_tendency'] === 'sedang' ? 'Tingkatkan PMT & edukasi gizi seimbang.' : 'Pertahankan konsumsi gizi seimbang.'),
-                        'input_snapshot' => [
-                            'age_month' => $month,
-                            'weight_kg' => round($currWeight, 2),
-                            'height_cm' => round($currHeight, 2),
-                            'birth_weight_gram' => $item['birth_weight'],
-                            'birth_length_cm' => $item['birth_length'],
-                            'lila_cm' => $item['lila'],
-                        ],
-                    ]);
+                    StuntingPrediction::updateOrCreate(
+                        ['child_id' => $child->id, 'measurement_id' => $measurement->id],
+                        [
+                            'model_id' => $activeModel->id,
+                            'requested_by' => $kaderUser->id,
+                            'prediction_date' => $measurementDate . ' 10:00:00',
+                            'predicted_height' => $predictedHeight,
+                            'predicted_probability' => $prob,
+                            'risk_level' => $item['risk_tendency'],
+                            'recommendation' => $item['risk_tendency'] === 'tinggi'
+                                ? 'Intervensi khusus gizi spesifik & rujukan faskes.'
+                                : ($item['risk_tendency'] === 'sedang' ? 'Tingkatkan PMT & edukasi gizi seimbang.' : 'Pertahankan konsumsi gizi seimbang.'),
+                            'input_snapshot' => [
+                                'age_month' => $month,
+                                'weight_kg' => round($currWeight, 2),
+                                'height_cm' => round($currHeight, 2),
+                                'birth_weight_gram' => $item['birth_weight'],
+                                'birth_length_cm' => $item['birth_length'],
+                                'lila_cm' => $item['lila'],
+                            ],
+                        ]
+                    );
                 }
             }
 
             // Create Monitoring Note
-            ChildMonitoringNote::create([
-                'child_id' => $child->id,
-                'user_id' => $kaderUser->id,
-                'monitoring_date' => now()->toDateString(),
-                'notes' => "Anak diukur dalam kondisi sehat di Posyandu {$pkmObj->village}.",
-                'intervention' => $isBblr ? 'Pemberian Makanan Tambahan (PMT) biskuit & susu balita.' : 'Konseling gizi seimbang.',
-                'follow_up_status' => 'Aktif Dipantau',
-            ]);
+            ChildMonitoringNote::updateOrCreate(
+                ['child_id' => $child->id, 'monitoring_date' => now()->toDateString()],
+                [
+                    'user_id' => $kaderUser->id,
+                    'notes' => "Anak diukur dalam kondisi sehat di Posyandu {$pkmObj->village}.",
+                    'intervention' => $isBblr ? 'Pemberian Makanan Tambahan (PMT) biskuit & susu balita.' : 'Konseling gizi seimbang.',
+                    'follow_up_status' => 'Aktif Dipantau',
+                ]
+            );
         }
     }
 }

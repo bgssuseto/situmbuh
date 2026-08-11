@@ -175,6 +175,10 @@ class ChildController extends Controller
         // Automatically trigger Python ML prediction
         $prediction = $this->mlService->predictStuntingRisk($child, $measurement, Auth::id());
 
+        // Trigger retraining asynchronously 
+        // We use a small dispatch or just call it if not using queues. We'll call it directly.
+        $this->mlService->triggerRetraining();
+
         return response()->json([
             'success' => true,
             'message' => 'Data pengukuran & prediksi stunting berhasil disimpan.',

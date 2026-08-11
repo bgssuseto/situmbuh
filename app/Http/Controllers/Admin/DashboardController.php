@@ -11,6 +11,8 @@ use App\Models\StuntingPrediction;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use App\Services\MachineLearningService;
 
 class DashboardController extends Controller
 {
@@ -104,5 +106,70 @@ class DashboardController extends Controller
             'success' => true,
             'models' => $models,
         ]);
+    }
+
+    public function mlStatus(MachineLearningService $mlService)
+    {
+        $status = $mlService->healthCheck();
+        
+        $logs = StuntingPrediction::with(['child.mother.puskesmas'])
+            ->latest()
+            ->take(5)
+            ->get()
+            ->map(function ($p) {
+                return [
+                    'id' => $p->id,
+                    'date' => $p->created_at,
+                    'child' => $p->child->name,
+                    'puskesmas' => $p->child->mother->puskesmas->name ?? '-',
+                    'risk_level' => $p->risk_level,
+                    'predicted_height' => $p->predicted_height_cm,
+                ];
+            });
+
+        return response()->json([
+            'success' => true,
+            'ml_service' => $status,
+            'recent_logs' => $logs
+        ]);
+    }
+
+    public function startPythonService()
+    {
+        try {
+            $basePath = base_path();
+            // Popen runs in background on Windows using 'start /B'
+            $command = "start /B python \"$basePath\\ml_service\\app.py\"";
+            pclose(popen($command, "r"));
+            
+            return response()->json([
+                'success' => true,
+                'message' => 'Python service start command sent'
+            ]);
+        } catch (\Exception $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Failed to start Python service: ' . $e->getMessage()
+            ], 500);
+        }
+    }
+
+    public function stopPythonService()
+    {
+        try {
+            // Windows specific command to kill process on port 5000
+            $command = 'FOR /F "tokens=5" %a in (\'netstat -aon ^| find ":5000" ^| find "LISTENING"\') do taskkill /f /pid %a';
+            exec($command);
+            
+            return response()->json([
+                'success' => true,
+                'message' => 'Python service stop command sent'
+            ]);
+        } catch (\Exception $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Failed to stop Python service: ' . $e->getMessage()
+            ], 500);
+        }
     }
 }
